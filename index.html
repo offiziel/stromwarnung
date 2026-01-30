@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Strom/Geld/Time – Animated Poster</title>
+  <style>
+    html, body { height: 100%; margin: 0; background:#111; }
+    .wrap { display:flex; align-items:center; justify-content:center; height:100%; padding:12px; box-sizing:border-box; }
+    canvas { width:min(92vw, 720px); height:auto; border-radius:18px; box-shadow:0 18px 60px rgba(0,0,0,.55); }
+    .hint { position:fixed; left:12px; bottom:12px; color:#ddd; font: 12px system-ui; opacity:.65; user-select:none;}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="c"></canvas>
+</div>
+<div class="hint">Tip: poster.png neben diese HTML legen. (IMG_SRC anpassen)</div>
+
+<script>
+(() => {
+  // 1) CONFIG
+  const IMG_SRC = "poster.png"; // <-- dein Bildname hier
+  const ORANGE = "#ff7a00";
+
+  // Relative Zielpunkte (0..1) auf dem Poster – ggf. fein justieren:
+  // Handy-Treffpunkt für Blitz (ungefähr Display-Mitte)
+  const STRIKE_POINT = { x: 0.70, y: 0.46 };
+  // “Schmelz”-Quelle (unten am Handy)
+  const MELT_ORIGIN  = { x: 0.72, y: 0.60 };
+  // Sanduhr-Bereich (Fill-Visual) – unten/oben (Area auf deinem Bild)
+  const HOURGLASS = {
+    topBox:    { x: 0.48, y: 0.62, w: 0.16, h: 0.07 }, // oberes Sand-Reservoir
+    bottomBox: { x: 0.48, y: 0.76, w: 0.16, h: 0.09 }  // unteres Sand-Reservoir
+  };
+
+  // Timings
+  const T_BG_ONLY = 900;     // ms: nur orange
+  const T_BURN_IN = 2300;    // ms: Bild "brennt rein"
+  const T_PHONES  = 1400;    // ms: Telefone erscheinen
+  const T_TOTAL   = 1000000; // quasi endlos
+
+  // 2) CANVAS SETUP
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  ctx.imageSmoothingEnabled = true;
+
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.src = IMG_SRC;
+
+  // Offscreen for burn mask/noise
+  const off = document.createElement("canvas");
+  const octx = off.getContext("2d");
+
+  let W=900, H=1200; // fallback bis Bild geladen
+  canvas.width = W; canvas.height = H;
+
+  img.onload = () => {
+    W = img.naturalWidth || 900;
+    H = img.naturalHeight || 1200;
+    canvas.width = W;
+    canvas.height = H;
+    off.width = W;
+    off.height = H;
+    start();
+  };
+
+  img.onerror = () => {
+    // Falls poster.png fehlt: trotzdem laufen lassen mit Platzhalter
+    start(true);
+  };
+
+  // 3) HELPERS
+  const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+  const lerp  = (a,b,t) => a + (b-a)*t;
+  const rand  = (a,b) => a + Math.random()*(b-a);
+
+  function drawOrangeBG() {
+    ctx.fillStyle = ORANGE;
+    ctx.fillRect(0,0,W,H);
+    // leichte Vignette
+    const g = ctx.createRadialGradient(W*0.5,H*0.35, 10, W*0.5,H*0.55, Math.max(W,H)*0.75);
+    g.addColorStop(0,"rgba(255,255,255,0.08)");
+    g.addColorStop(1,"rgba(0,0,0,0.28)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+  }
+
+  function drawBaseImage(alpha=1) {
+    if (!img.naturalWidth) {
+      // placeholder
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "#222";
+      ctx.fillRect(0,0,W,H);
+      ctx.fillStyle = "rgba(255,255,255,.12)";
+      ctx.font = "bold 36px system-ui";
+      ctx.fillText("poster.png fehlt", 40, 80);
+      ctx.restore();
+      return;
+    }
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(img, 0, 0, W, H);
+    ctx.restore();
+  }
+
+  // Burn reveal: wir “wischen” von oben nach unten rein, mit noisigem Rand + Glow/Char
+  function burnReveal(progress, t) {
+    // progress 0..1
+    // Build alpha mask in offscreen
+    octx.clearRect(0,0,W,H);
+
+    // Grund: alles bis yCut ist sichtbar
+    const yCut = Math.floor(H * progress);
+
+    // sichtbarer Bereich (oben)
+    octx.fillStyle = "rgba(255,255,255,1)";
+    octx.fillRect(0,0,W,yCut);
+
+    // noisiger “Feuer-Rand”
+    const band = Math.max(18, Math.floor(H*0.03));
+    octx.globalCompositeOperation = "source-over";
+
+    // Rand mit Zacken
+    octx.fillStyle = "rgba(255,255,255,1)";
+    for (let x=0; x<W; x+=6) {
+      const n = Math.sin((x*0.03) + t*0.004) * 0.5 + 0.5;
+      const jitter = (n*0.8 + Math.random()*0.2) * band;
+      octx.fillRect(x, yCut - jitter, 6, jitter + 8);
+    }
+
+    // Apply mask: draw base image clipped
+    ctx.save();
+    drawOrangeBG();
+    ctx.globalCompositeOperation = "source-over";
+    // draw image
+    drawBaseImage(1);
+
+    // mask -> keep only burned-in part
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(off,0,0);
+
+    // Add fire glow along burn line
+    ctx.globalCompositeOperation = "source-over";
+    const glowY = yCut;
+    const grad = ctx.createLinearGradient(0, glowY - band*1.2, 0, glowY + band*1.2);
+    grad.addColorStop(0,"rgba(255,220,120,0)");
+    grad.addColorStop(0.35,"rgba(255,200,70,0.75)");
+    grad.addColorStop(0.55,"rgba(255,120,0,0.85)");
+    grad.addColorStop(1,"rgba(60,0,0,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, glowY - band*2, W, band*4);
+
+    // Char/Smoke band
+    ctx.fillStyle = "rgba(0,0,0,0.16)";
+    ctx.fillRect(0, glowY - band*0.2, W, band*0.55);
+
+    ctx.restore();
+  }
+
+  // Simple fire particles overlay
+  const fire = [];
+  function spawnFire(t) {
+    // spawn near lower third, rising up
+    const count = 3;
+    for (let i=0;i<count;i++){
+      fire.push({
+        x: rand(W*0.1, W*0.9),
+        y: rand(H*0.55, H*0.95),
+        r: rand(2,7),
+        vy: rand(-0.6,-2.2),
+        vx: rand(-0.35,0.35),
+        life: rand(500, 1400),
+        born: t
+      });
+    }
+  }
+  function drawFire(t) {
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    for (let i=fire.length-1;i>=0;i--){
+      const p = fire[i];
+      const age = t - p.born;
+      if (age > p.life) { fire.splice(i,1); continue; }
+      const k = 1 - age/p.life;
+      p.x += p.vx;
+      p.y += p.vy;
+      const rr = p.r * (0.8 + (1-k)*0.8);
+      ctx.globalAlpha = 0.12 + 0.22*k;
+      const g = ctx.createRadialGradient(p.x,p.y,1,p.x,p.y,rr*4);
+      g.addColorStop(0,"rgba(255,255,220,0.8)");
+      g.addColorStop(0.25,"rgba(255,180,50,0.55)");
+      g.addColorStop(1,"rgba(255,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x,p.y,rr*4,0,Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Phone icon (red) + ring shake
+  function drawPhoneIcon(x,y,scale,shake,alpha){
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(shake);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = alpha;
+
+    // body
+    ctx.fillStyle = "#d10000";
+    ctx.strokeStyle = "rgba(0,0,0,0.25)";
+    ctx.lineWidth = 3;
+
+    // Simple handset shape
+    ctx.beginPath();
+    ctx.moveTo(-40,-10);
+    ctx.quadraticCurveTo(-55,-30,-35,-45);
+    ctx.quadraticCurveTo(-15,-58,  0,-40);
+    ctx.quadraticCurveTo( 10,-30,  0,-20);
+    ctx.quadraticCurveTo(-15,-35,-28,-25);
+    ctx.quadraticCurveTo(-34,-20,-28,-10);
+    ctx.quadraticCurveTo(-10,  8,  10, 30);
+    ctx.quadraticCurveTo( 30, 50,  55, 35);
+    ctx.quadraticCurveTo( 75, 20,  60,  0);
+    ctx.quadraticCurveTo( 45,-15,  32, -2);
+    ctx.quadraticCurveTo( 25,  5,  18,  0);
+    ctx.quadraticCurveTo( 10, -6,  5, -12);
+    ctx.quadraticCurveTo(-10, -2, -40, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Ring waves
+    ctx.globalAlpha = alpha*0.55;
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.lineWidth = 3;
+    for (let i=0;i<2;i++){
+      ctx.beginPath();
+      ctx.arc(0,0, 70 + i*18 + (Math.sin(perf*0.02)*6), 0.2*Math.PI, 0.8*Math.PI);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Lightning: repeated flashes
+  function drawLightning(x0,y0,x1,y1,alpha,t){
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = "screen";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.shadowColor = "rgba(255,240,180,0.9)";
+    ctx.shadowBlur = 18;
+
+    const segments = 10;
+    ctx.beginPath();
+    ctx.moveTo(x0,y0);
+    for (let i=1;i<segments;i++){
+      const tt = i/segments;
+      const x = lerp(x0,x1,tt) + Math.sin(tt*12 + t*0.02)*18 + rand(-8,8);
+      const y = lerp(y0,y1,tt) + Math.cos(tt*10 + t*0.02)*10 + rand(-8,8);
+      ctx.lineTo(x,y);
+    }
+    ctx.lineTo(x1,y1);
+    ctx.stroke();
+
+    // €-Glints (kleine Euro-Highlights) entlang
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(255,210,70,0.85)";
+    ctx.font = "bold 28px system-ui";
+    for (let i=2;i<segments;i+=3){
+      const tt = i/segments;
+      const x = lerp(x0,x1,tt);
+      const y = lerp(y0,y1,tt);
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.rotate(Math.sin(t*0.01 + tt*5)*0.2);
+      ctx.fillText("€",-10,10);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // Melt drips from MELT_ORIGIN
+  const drips = [];
+  function spawnDrip(t){
+    drips.push({
+      x: (MELT_ORIGIN.x + rand(-0.03,0.03)) * W,
+      y: (MELT_ORIGIN.y + rand(-0.01,0.01)) * H,
+      vy: rand(1.6, 3.6),
+      r: rand(4, 10),
+      life: rand(900, 1800),
+      born: t
+    });
+  }
+  function drawMelting(t, intensity){
+    // intensity 0..1
+    const spawnN = Math.floor(intensity*3);
+    for (let i=0;i<spawnN;i++) spawnDrip(t);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    for (let i=drips.length-1;i>=0;i--){
+      const d = drips[i];
+      const age = t - d.born;
+      if (age > d.life) { drips.splice(i,1); continue; }
+      const k = age/d.life;
+      d.y += d.vy;
+      const rr = d.r * (0.7 + k*1.4);
+
+      // glowy molten look
+      ctx.globalAlpha = 0.22 + 0.35*(1-k);
+      const g = ctx.createRadialGradient(d.x,d.y,1,d.x,d.y,rr*3);
+      g.addColorStop(0,"rgba(255,190,60,0.95)");
+      g.addColorStop(0.25,"rgba(255,90,0,0.75)");
+      g.addColorStop(1,"rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(d.x,d.y,rr*3,0,Math.PI*2); ctx.fill();
+
+      // dark drip core
+      ctx.globalAlpha = 0.55*(1-k);
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.beginPath(); ctx.ellipse(d.x,d.y, rr, rr*1.4, 0, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Hourglass fill overlay (quick sand transfer)
+  function drawSandFill(progress){
+    // progress 0..1: bottom fills, top empties
+    const tB = HOURGLASS.topBox, bB = HOURGLASS.bottomBox;
+
+    const top = {
+      x: tB.x*W, y: tB.y*H, w: tB.w*W, h: tB.h*H
+    };
+    const bot = {
+      x: bB.x*W, y: bB.y*H, w: bB.w*W, h: bB.h*H
+    };
+
+    // Visual fill/empty
+    const topLevel = clamp(1 - progress, 0, 1);
+    const botLevel = clamp(progress, 0, 1);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    // Sand color glow
+    const sand = "rgba(255,210,90,0.75)";
+
+    // Top sand (shrinks)
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = sand;
+    ctx.fillRect(top.x, top.y + top.h*(1-topLevel), top.w, top.h*topLevel);
+
+    // Stream (thin)
+    ctx.globalAlpha = 0.65;
+    ctx.fillRect(top.x + top.w*0.48, top.y + top.h, top.w*0.04, (bot.y - (top.y+top.h)));
+
+    // Bottom sand (grows)
+    ctx.globalAlpha = 0.65;
+    ctx.fillRect(bot.x, bot.y + bot.h*(1-botLevel), bot.w, bot.h*botLevel);
+
+    // soft highlight
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = "rgba(255,255,255,0.7)";
+    ctx.fillRect(bot.x, bot.y + bot.h*(1-botLevel), bot.w, 2);
+
+    ctx.restore();
+  }
+
+  // 4) MAIN LOOP
+  let startT = 0;
+  let perf = 0;
+
+  function start(noImage=false){
+    startT = performance.now();
+    requestAnimationFrame(tick);
+  }
+
+  function tick(now){
+    perf = now;
+    const t = now - startT;
+
+    // Phase values
+    const bgOnly = t < T_BG_ONLY;
+
+    // Burn progress after bgOnly
+    const burnT = clamp((t - T_BG_ONLY) / T_BURN_IN, 0, 1);
+
+    // phones appear
+    const phoneT = clamp((t - (T_BG_ONLY + 350)) / T_PHONES, 0, 1);
+
+    // lightning loop (flashes)
+    const L_PERIOD = 650; // ms
+    const lPhase = ((t - (T_BG_ONLY + 900)) % L_PERIOD + L_PERIOD) % L_PERIOD;
+    const lOn = (t > (T_BG_ONLY + 900)) && (lPhase < 210);
+    const lAlpha = lOn ? (1 - (lPhase/210)) : 0;
+
+    // melting intensity: increases with time after lightning starts
+    const meltT = clamp((t - (T_BG_ONLY + 1100)) / 4200, 0, 1);
+
+    // sand fill: fast
+    const sandT = clamp((t - (T_BG_ONLY + 1300)) / 2200, 0, 1);
+
+    // Render
+    if (bgOnly) {
+      drawOrangeBG();
+    } else {
+      // Burn-in reveal comp (includes orange BG + image)
+      burnReveal(burnT, t);
+
+      // Add fire particles after burn starts
+      if (burnT > 0.12) {
+        if (Math.random() < 0.55) spawnFire(t);
+        drawFire(t);
+      }
+
+      // Phones appear + shake
+      if (phoneT > 0) {
+        const a = phoneT;
+        const shake = (Math.sin(t*0.05) * 0.12) + (Math.sin(t*0.13) * 0.06);
+        const scale = 0.70 + 0.22*a;
+
+        // left & right top
+        drawPhoneIcon(W*0.14, H*0.17, scale, shake*0.25, a);
+        drawPhoneIcon(W*0.86, H*0.17, scale, -shake*0.25, a);
+      }
+
+      // Lightning strike repeated
+      if (lAlpha > 0) {
+        const x0 = W*0.05, y0 = H*0.10;             // start top-left
+        const x1 = STRIKE_POINT.x * W, y1 = STRIKE_POINT.y * H;
+
+        // Screen flash
+        ctx.save();
+        ctx.globalAlpha = 0.12*lAlpha;
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0,0,W,H);
+        ctx.restore();
+
+        drawLightning(x0,y0,x1,y1, lAlpha, t);
+      }
+
+      // Melting drips + hourglass sand fill
+      if (meltT > 0) {
+        drawMelting(t, meltT);
+      }
+      if (sandT > 0) {
+        drawSandFill(sandT);
+      }
+    }
+
+    requestAnimationFrame(tick);
+  }
+})();
+</script>
+</body>
+</html>
